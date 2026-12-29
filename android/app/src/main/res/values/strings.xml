@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Cadence</string>
+    <string name="title_activity_main">Cadence</string>
+    <string name="package_name">com.nahid.cadence</string>
+    <string name="custom_url_scheme">com.nahid.cadence</string>
+    <string name="widget_no_upcoming">0 upcoming</string>
+    <string name="widget_add_task">+ Add task</string>
+    <string name="widget_empty_state">No upcoming tasks. Tap + Add task.</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_open_app">OPEN APP →</string>
+</resources>

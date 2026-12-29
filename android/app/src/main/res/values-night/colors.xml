@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#E86B46</color>
+    <color name="colorPrimaryDark">#141311</color>
+    <color name="colorAccent">#E86B46</color>
+    <color name="cadence_surface">#141311</color>
+    <color name="splash_bg">#141311</color>
+</resources>
