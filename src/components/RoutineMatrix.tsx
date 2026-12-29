@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { DAYS, ROUTINE_CATEGORIES, ROUTINE_SLOTS } from '../data/defaults';
+import { DAYS, getRoutineSlots, ROUTINE_CATEGORIES } from '../data/defaults';
 import { RoutineCategory, RoutineItem } from '../types';
-import { formatHour } from '../utils/date';
+import { formatHour, formatTimeMinutes } from '../utils/date';
 
 interface RoutineMatrixProps {
   routines: RoutineItem[];
@@ -10,6 +10,8 @@ interface RoutineMatrixProps {
   colorCodeByCategory: boolean;
   todayOnlyDefault: boolean;
   clock24: boolean;
+  slotStartHour: number;
+  slotEndHour: number;
   onToggleColorCode: () => void;
   onAddAt: (dayIdx: number, hour: number) => void;
   onEditItem: (item: RoutineItem) => void;
@@ -22,12 +24,15 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
   colorCodeByCategory,
   todayOnlyDefault,
   clock24,
+  slotStartHour,
+  slotEndHour,
   onToggleColorCode,
   onAddAt,
   onEditItem,
 }) => {
   const [editMode, setEditMode] = useState(false);
   const [expanded, setExpanded] = useState(!todayOnlyDefault);
+  const routineSlots = getRoutineSlots(slotStartHour, slotEndHour);
 
   const todayCount = routines.filter((r) => r.day === todayIndex).length;
 
@@ -108,7 +113,9 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
       <section className="bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline rounded-sm overflow-hidden">
         <div className="px-gutter-md py-1.5 bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-sm">
           <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            {editMode ? 'Tap + or any class to edit' : 'Fixed slots (8–4)'}
+            {editMode
+              ? 'Tap + or any class to edit'
+              : `Fixed slots (${formatHour(slotStartHour, clock24)}–${formatHour(slotEndHour, clock24)})`}
           </span>
           <span className="font-mono text-label-sm uppercase text-light-primary dark:text-dark-primary">
             Swipe →
@@ -119,7 +126,7 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
           <table className="w-full min-w-[700px] border-collapse table-fixed">
             <colgroup>
               <col className="w-[54px]" />
-              {ROUTINE_SLOTS.map((s) => (
+              {routineSlots.map((s) => (
                 <col key={s.hour} className="w-[72px]" />
               ))}
             </colgroup>
@@ -131,7 +138,7 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
                 >
                   Day
                 </th>
-                {ROUTINE_SLOTS.map((s) => (
+                {routineSlots.map((s) => (
                   <th
                     key={s.hour}
                     scope="col"
@@ -146,7 +153,7 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
               {routines.length === 0 && !editMode ? (
                 <tr>
                   <td
-                    colSpan={ROUTINE_SLOTS.length + 1}
+                    colSpan={routineSlots.length + 1}
                     className="p-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant"
                   >
                     No routine classes yet. Select Edit to add your weekly schedule.
@@ -156,18 +163,18 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
                 const d = DAYS[dayIdx];
                 const dayRoutines = routines
                   .filter((r) => r.day === dayIdx)
-                  .sort((a, b) => a.hour - b.hour);
+                  .sort((a, b) => (a.minuteOfDay ?? a.hour * 60) - (b.minuteOfDay ?? b.hour * 60));
 
                 const cells: React.ReactNode[] = [];
                 let slotIdx = 0;
 
-                while (slotIdx < ROUTINE_SLOTS.length) {
-                  const slotHour = ROUTINE_SLOTS[slotIdx].hour;
+                while (slotIdx < routineSlots.length) {
+                  const slotHour = routineSlots[slotIdx].hour;
                   const starting = dayRoutines.filter((r) => r.hour === slotHour);
 
                   if (starting.length > 0) {
                     const rawSpan = Math.max(...starting.map((r) => r.span || 1));
-                    const span = Math.min(Math.max(rawSpan, 1), ROUTINE_SLOTS.length - slotIdx);
+                    const span = Math.min(Math.max(rawSpan, 1), routineSlots.length - slotIdx);
 
                     cells.push(
                       <td
@@ -190,7 +197,12 @@ export const RoutineMatrix: React.FC<RoutineMatrixProps> = ({
                             const colorClasses = colorCodeByCategory
                               ? catStyle.block
                               : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant';
-                            const subParts = [item.note, item.faculty].filter(Boolean);
+                            const startMinutes = item.minuteOfDay ?? item.hour * 60;
+                            const subParts = [
+                              `${formatTimeMinutes(startMinutes, clock24)}–${formatTimeMinutes(startMinutes + (item.span || 1) * 60, clock24)}`,
+                              item.note,
+                              item.faculty,
+                            ].filter(Boolean);
 
                             if (editMode) {
                               return (

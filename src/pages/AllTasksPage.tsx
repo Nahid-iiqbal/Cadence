@@ -5,7 +5,7 @@ import { TaskRow } from '../components/TaskRow';
 import { useDocket } from '../context/DocketContext';
 import { TASK_TAGS } from '../data/defaults';
 import { Task, TaskTag } from '../types';
-import { formatShortDate, getTaskIso } from '../utils/date';
+import { formatShortDate, getTaskIso, getTaskSortMinutes } from '../utils/date';
 
 type FilterMode = 'all' | 'pending' | 'done' | 'today' | 'upcoming' | 'overdue';
 
@@ -57,7 +57,7 @@ export const AllTasksPage: React.FC = () => {
         const da = getTaskIso(a);
         const db = getTaskIso(b);
         if (da !== db) return da.localeCompare(db);
-        return (a.hour ?? 99) - (b.hour ?? 99);
+        return getTaskSortMinutes(a) - getTaskSortMinutes(b);
       })
       .forEach((t) => {
         const iso = getTaskIso(t);

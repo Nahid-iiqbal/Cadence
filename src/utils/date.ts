@@ -125,6 +125,29 @@ export function formatHour(hour: number, clock24: boolean): string {
   return `${h12}:00 ${suffix}`;
 }
 
+export function formatTimeMinutes(minutes: number, clock24: boolean): string {
+  const normalizedMinutes = ((minutes % 1440) + 1440) % 1440;
+  const hour = Math.floor(normalizedMinutes / 60);
+  const minute = normalizedMinutes % 60;
+  const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  if (clock24) return time;
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12}:${String(minute).padStart(2, '0')} ${suffix}`;
+}
+
+export function getTaskStartMinutes(task: Task): number {
+  return task.minuteOfDay ?? (task.hour ?? 0) * 60;
+}
+
+export function getTaskSortMinutes(task: Task): number {
+  return task.hour === null ? 1440 : getTaskStartMinutes(task);
+}
+
+export function formatTaskTime(task: Task, clock24: boolean): string {
+  return formatTimeMinutes(getTaskStartMinutes(task), clock24);
+}
+
 export function formatClockTime(date: Date, clock24: boolean): string {
   const h = date.getHours();
   const m = String(date.getMinutes()).padStart(2, '0');
@@ -142,6 +165,10 @@ export function formatSlotRange(hour: number, durationHours: number, clock24: bo
 
 export function getTaskDurationLabel(task: Task, clock24: boolean): string {
   if (task.hour === null) return 'All-day';
+  if (task.minuteOfDay !== undefined) {
+    const startMinutes = getTaskStartMinutes(task);
+    return `${formatTimeMinutes(startMinutes, clock24)}–${formatTimeMinutes(startMinutes + 60, clock24)}`;
+  }
   if (clock24) return task.duration;
   return formatSlotRange(task.hour, 1, false);
 }

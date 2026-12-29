@@ -7,6 +7,7 @@ import {
   getDayIndexFromIso,
   getTaskDurationLabel,
   getTaskIso,
+  getTaskSortMinutes,
 } from '../utils/date';
 
 function pad2(n: number) {
@@ -68,7 +69,7 @@ export const CalendarPreviewPage: React.FC = () => {
     () =>
       visibleTasks
         .filter((t) => getTaskIso(t) === selectedDateKey)
-        .sort((a, b) => (a.hour ?? 99) - (b.hour ?? 99)),
+        .sort((a, b) => getTaskSortMinutes(a) - getTaskSortMinutes(b)),
     [visibleTasks, selectedDateKey]
   );
 

@@ -23,17 +23,16 @@ export const TASK_TAGS: { value: TaskTag; label: string }[] = [
   { value: 'Rescheduled', label: 'Rescheduled Class' },
 ];
 
-export const ROUTINE_SLOTS = [
-  { hour: 8, label: '8' },
-  { hour: 9, label: '9' },
-  { hour: 10, label: '10' },
-  { hour: 11, label: '11' },
-  { hour: 12, label: '12' },
-  { hour: 13, label: '1' },
-  { hour: 14, label: '2' },
-  { hour: 15, label: '3' },
-  { hour: 16, label: '4' },
-];
+export function getRoutineSlots(startHour: number, endHour: number) {
+  const firstHour = Math.max(0, Math.min(23, Math.trunc(startHour)));
+  const lastHour = Math.max(firstHour, Math.min(23, Math.trunc(endHour)));
+  return Array.from({ length: lastHour - firstHour + 1 }, (_, index) => {
+    const hour = firstHour + index;
+    return { hour, label: String(hour % 12 || 12) };
+  });
+}
+
+export const ROUTINE_SLOTS = getRoutineSlots(8, 16);
 
 export const ROUTINE_CATEGORIES: Record<
   RoutineCategory,
@@ -73,4 +72,8 @@ export const DEFAULT_PREFS: Preferences = {
   routineTodayOnly: true,
   reminders: true,
   reminderLeadMinutes: 15,
+  classWakeAlarmEnabled: false,
+  classWakeMinutesBefore: 30,
+  routineStartHour: 8,
+  routineEndHour: 16,
 };

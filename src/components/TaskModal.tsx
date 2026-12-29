@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { HOURS, TASK_TAGS } from '../data/defaults';
+import { TASK_TAGS } from '../data/defaults';
 import { Task, TaskTag } from '../types';
 import {
   addDaysIso,
   BASE_WEEK_START_ISO,
-  formatHour,
   getDayIndexFromIso,
   getTaskIso,
 } from '../utils/date';
@@ -24,6 +23,7 @@ interface TaskModalProps {
     day: number;
     date: string;
     hour: number | null;
+    minuteOfDay: number | null;
   }) => void;
   onDelete?: (id: string) => void;
 }
@@ -34,7 +34,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   initialDate,
   initialHour,
   editingTask,
-  clock24,
   onClose,
   onSave,
   onDelete,
@@ -42,7 +41,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [title, setTitle] = useState('');
   const [tag, setTag] = useState<TaskTag>('Thesis');
   const [date, setDate] = useState<string>(initialDate || addDaysIso(BASE_WEEK_START_ISO, initialDay));
-  const [hourVal, setHourVal] = useState<string>(initialHour === null ? 'all-day' : String(initialHour));
+  const [timeValue, setTimeValue] = useState(
+    initialHour === null ? '09:00' : `${String(initialHour).padStart(2, '0')}:00`
+  );
+  const [allDay, setAllDay] = useState(initialHour === null);
 
   useEffect(() => {
     if (!open) return;
@@ -50,12 +52,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setTitle(editingTask.title);
       setTag(editingTask.tag);
       setDate(getTaskIso(editingTask));
-      setHourVal(editingTask.hour === null ? 'all-day' : String(editingTask.hour));
+      const taskStart = editingTask.minuteOfDay ?? (editingTask.hour ?? 9) * 60;
+      setTimeValue(`${String(Math.floor(taskStart / 60)).padStart(2, '0')}:${String(taskStart % 60).padStart(2, '0')}`);
+      setAllDay(editingTask.hour === null);
     } else {
       setTitle('');
       setTag('Thesis');
       setDate(initialDate || addDaysIso(BASE_WEEK_START_ISO, initialDay));
-      setHourVal(initialHour === null ? 'all-day' : String(initialHour));
+      setTimeValue(initialHour === null ? '09:00' : `${String(initialHour).padStart(2, '0')}:00`);
+      setAllDay(initialHour === null);
     }
   }, [open, editingTask, initialDay, initialDate, initialHour]);
 
@@ -76,12 +81,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     const trimmed = title.trim();
     if (!trimmed) return;
     const resolvedDate = date || addDaysIso(BASE_WEEK_START_ISO, initialDay);
+    const [selectedHour, selectedMinute] = timeValue.split(':').map(Number);
+    const minuteOfDay = allDay ? null : selectedHour * 60 + selectedMinute;
     onSave({
       title: trimmed,
       tag,
       day: getDayIndexFromIso(resolvedDate),
       date: resolvedDate,
-      hour: hourVal === 'all-day' ? null : parseInt(hourVal, 10),
+      hour: minuteOfDay === null ? null : selectedHour,
+      minuteOfDay,
     });
     onClose();
   };
@@ -160,22 +168,30 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
               <label className="flex flex-col gap-gutter-xs">
                 <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Time slot
+                  Time
                 </span>
-                <select
-                  value={hourVal}
-                  onChange={(e) => setHourVal(e.target.value)}
+                <input
+                  type="time"
+                  required={!allDay}
+                  step="60"
+                  value={timeValue}
+                  onChange={(e) => {
+                    setTimeValue(e.target.value);
+                    setAllDay(false);
+                  }}
                   className="w-full px-gutter-sm py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-mono text-body-sm tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
-                >
-                  <option value="all-day">All-day task</option>
-                  {HOURS.map((h) => (
-                    <option key={h} value={h}>
-                      {formatHour(h, clock24)} – {formatHour(h + 1, clock24)}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
             </div>
+            <label className="inline-flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
+              <input
+                type="checkbox"
+                checked={allDay}
+                onChange={(e) => setAllDay(e.target.checked)}
+                className="rounded border-light-outline dark:border-dark-outline text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary"
+              />
+              All-day task
+            </label>
           </div>
 
           {/* Pinned Footer */}

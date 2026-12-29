@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-30
+
+### Added
+- Custom task times with clock-based selection and integer-only duration inputs.
+- A reusable course catalog with course, room, and faculty details for routines and CT logging.
+- Configurable first and last hourly slots for the routine timetable.
+- Persistent Android class wake-up alarms with a configurable lead time, Stop, and 10-minute Snooze.
+
+### Improved
+- Anchored CT logging and course-entry sheets to the screen viewport.
+- Simplified Settings by removing the widget preview and Add to Home Screen section.
+- Kept class day and time in routine scheduling instead of duplicating them in course records.
+
 ## [1.0.0] - 2026-12-29
 
 Initial public release of **Cadence** (Android `versionCode 1`, `versionName "1.0"`).

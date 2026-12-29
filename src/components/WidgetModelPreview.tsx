@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { DAYS, ROUTINE_SLOTS } from '../data/defaults';
 import { RoutineCategory, RoutineItem, Task } from '../types';
-import { formatHour, formatShortDate, getTaskIso } from '../utils/date';
+import {
+  formatShortDate,
+  formatTaskTime,
+  formatTimeMinutes,
+  getTaskIso,
+  getTaskSortMinutes,
+} from '../utils/date';
 
 interface WidgetModelPreviewProps {
   tasks: Task[];
@@ -50,7 +56,7 @@ export const WidgetModelPreview: React.FC<WidgetModelPreviewProps> = ({
           const da = getTaskIso(a);
           const db = getTaskIso(b);
           if (da !== db) return da.localeCompare(db);
-          return (a.hour ?? 99) - (b.hour ?? 99);
+          return getTaskSortMinutes(a) - getTaskSortMinutes(b);
         }),
     [tasks]
   );
@@ -68,7 +74,7 @@ export const WidgetModelPreview: React.FC<WidgetModelPreviewProps> = ({
     () =>
       routines
         .filter((r) => r.day === todayIndex)
-        .sort((a, b) => a.hour - b.hour),
+        .sort((a, b) => (a.minuteOfDay ?? a.hour * 60) - (b.minuteOfDay ?? b.hour * 60)),
     [routines, todayIndex]
   );
 
@@ -156,7 +162,7 @@ export const WidgetModelPreview: React.FC<WidgetModelPreviewProps> = ({
                     ? 'bg-warning/15 dark:bg-warning/25 text-light-on-surface dark:text-dark-on-surface border-warning'
                     : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface-variant dark:text-dark-on-surface-variant border-light-outline-variant dark:border-dark-outline-variant';
                 const iso = getTaskIso(t);
-                const timeStr = t.hour === null ? 'All-day' : formatHour(t.hour, clock24);
+                const timeStr = t.hour === null ? 'All-day' : formatTaskTime(t, clock24);
                 return (
                   <button
                     key={t.id}
@@ -326,7 +332,7 @@ export const WidgetModelPreview: React.FC<WidgetModelPreviewProps> = ({
                           <span className="w-3.5 h-3.5 shrink-0 rounded-full border border-light-outline dark:border-dark-outline" />
                         )}
                         <span className="w-10 font-mono text-[10px] leading-none tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
-                          {formatHour(item.hour, clock24)}
+                          {formatTimeMinutes(item.minuteOfDay ?? item.hour * 60, clock24)}
                         </span>
                         <span className={`font-body text-body-sm leading-none truncate ${isDone ? 'line-through' : ''}`}>
                           {label}

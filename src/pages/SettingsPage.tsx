@@ -1,10 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppHeader, IconNavButton } from '../components/AppHeader';
+import { CourseCatalog } from '../components/CourseCatalog';
 import { ToggleSwitch } from '../components/ToggleSwitch';
-import { WidgetModelPreview } from '../components/WidgetModelPreview';
 import { useDocket } from '../context/DocketContext';
 import { CalendarMode, WeekStart } from '../types';
-import { countUniqueCourses, formatClockTime, formatShortDate } from '../utils/date';
+import {
+  countUniqueCourses,
+  formatClockTime,
+  formatHour,
+  formatShortDate,
+} from '../utils/date';
+import { supportsPersistentClassAlarms } from '../utils/notifications';
 
 const WEEK_STARTS: { id: WeekStart; label: string }[] = [
   { id: 'saturday', label: 'Sat' },
@@ -25,6 +31,9 @@ export const SettingsPage: React.FC = () => {
   const {
     tasks,
     routines,
+    courseCatalog,
+    addCatalogCourse,
+    updateCatalogCourse,
     prefs,
     darkMode,
     navigate,
@@ -34,15 +43,14 @@ export const SettingsPage: React.FC = () => {
     resetAll,
     notificationPermission,
     exactAlarmPermission,
+    fullScreenAlarmPermission,
     enableNotifications,
+    enableClassWakeNotifications,
     enableExactAlarms,
+    requestClassAlarmFullScreenPermission,
     sendTestReminder,
-    canInstall,
-    installApp,
-    toggleTask,
     now,
     todayIso,
-    todayIndex,
     timeSyncSource,
     syncTimeNow,
   } = useDocket();
@@ -53,16 +61,14 @@ export const SettingsPage: React.FC = () => {
     }).CadenceWidgetBridge;
     if (bridge) {
       const ok = bridge.pinWidget();
-      flashSaved(ok ? 'Widget pinned' : 'Use launcher');
-      if (!ok) setShowInstallHelp(true);
+      flashSaved(ok ? 'Widget pinned' : 'Widget unavailable');
     } else {
-      setShowInstallHelp(true);
+      flashSaved('Widget unavailable');
     }
   };
 
   const [savePill, setSavePill] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [showInstallHelp, setShowInstallHelp] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   const courseCount = countUniqueCourses(routines);
@@ -162,6 +168,12 @@ export const SettingsPage: React.FC = () => {
             </label>
           </article>
         </section>
+
+        <CourseCatalog
+          courses={courseCatalog}
+          onAdd={addCatalogCourse}
+          onUpdate={updateCatalogCourse}
+        />
 
         {/* Schedule & Week */}
         <section aria-labelledby="section-schedule-heading" className="flex flex-col gap-gutter-sm">
@@ -344,12 +356,54 @@ export const SettingsPage: React.FC = () => {
                   Fixed class slots
                 </span>
                 <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Locked hourly timetable columns.
+                  Choose the first and last hourly columns in the routine grid.
                 </span>
               </div>
-              <span className="px-gutter-sm py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-xs font-mono text-label-sm uppercase text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                {prefs.clock24 ? '08:00 – 16:00' : '8 AM – 4 PM'}
-              </span>
+              <div className="grid grid-cols-2 gap-gutter-xs shrink-0">
+                <label className="flex flex-col gap-1">
+                  <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    From
+                  </span>
+                  <select
+                    aria-label="First routine class slot"
+                    value={prefs.routineStartHour}
+                    onChange={(event) =>
+                      handlePrefChange({ routineStartHour: Number(event.target.value) })
+                    }
+                    className="px-gutter-sm py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant rounded-xs font-mono text-label-sm tabular-nums"
+                  >
+                    {Array.from({ length: prefs.routineEndHour + 1 }, (_, hour) => hour).map(
+                      (hour) => (
+                        <option key={hour} value={hour}>
+                          {formatHour(hour, prefs.clock24)}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    To
+                  </span>
+                  <select
+                    aria-label="Last routine class slot"
+                    value={prefs.routineEndHour}
+                    onChange={(event) =>
+                      handlePrefChange({ routineEndHour: Number(event.target.value) })
+                    }
+                    className="px-gutter-sm py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant rounded-xs font-mono text-label-sm tabular-nums"
+                  >
+                    {Array.from(
+                      { length: 24 - prefs.routineStartHour },
+                      (_, index) => prefs.routineStartHour + index
+                    ).map((hour) => (
+                      <option key={hour} value={hour}>
+                        {formatHour(hour, prefs.clock24)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -432,6 +486,116 @@ export const SettingsPage: React.FC = () => {
                   );
                 })}
               </div>
+
+              {supportsPersistentClassAlarms() && (
+                <div className="p-gutter-lg flex flex-col gap-gutter-sm">
+                  <div className="flex items-center justify-between gap-gutter-md">
+                    <div className="flex flex-col gap-gutter-xs">
+                      <span className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
+                        Wake up before class
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Rings until stopped or snoozed. Repeats on each scheduled class day.
+                      </span>
+                    </div>
+                    <ToggleSwitch
+                      checked={prefs.classWakeAlarmEnabled}
+                      label="Toggle class wake-up alarms"
+                      onToggle={() => {
+                        const enabled = !prefs.classWakeAlarmEnabled;
+                        handlePrefChange({ classWakeAlarmEnabled: enabled });
+                        if (enabled) void enableClassWakeNotifications();
+                      }}
+                    />
+                  </div>
+                  {prefs.classWakeAlarmEnabled && (
+                    <>
+                      <label className="flex max-w-[220px] flex-col gap-gutter-xs">
+                        <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Minutes before class
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="1"
+                          max="1440"
+                          step="1"
+                          required
+                          value={prefs.classWakeMinutesBefore}
+                          onChange={(event) => {
+                            const minutes = Number(event.target.value);
+                            if (
+                              Number.isSafeInteger(minutes) &&
+                              minutes >= 1 &&
+                              minutes <= 1440
+                            ) {
+                              handlePrefChange({ classWakeMinutesBefore: minutes });
+                            }
+                          }}
+                          className="w-full px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-body text-body-md"
+                        />
+                      </label>
+                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        The alarm time is calculated from each routine class. Snooze lasts 10 minutes.
+                      </p>
+                      {notificationPermission !== 'granted' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const result = await enableClassWakeNotifications();
+                            flashSaved(
+                              result === 'granted' ? 'Class alarm access enabled' : 'Notification access needed'
+                            );
+                          }}
+                          className="self-start px-gutter-sm py-gutter-xs bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border border-light-outline dark:border-dark-outline rounded-xs font-mono text-label-sm uppercase"
+                        >
+                          Allow notifications
+                        </button>
+                      )}
+                      {notificationPermission === 'granted' && exactAlarmPermission === 'denied' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const result = await enableExactAlarms();
+                            flashSaved(
+                              result === 'granted' ? 'Exact class alarms enabled' : 'Alarm access needed'
+                            );
+                          }}
+                          className="self-start px-gutter-sm py-gutter-xs bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border border-light-outline dark:border-dark-outline rounded-xs font-mono text-label-sm uppercase"
+                        >
+                          Allow exact alarms
+                        </button>
+                      )}
+                      {fullScreenAlarmPermission === false && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const granted = await requestClassAlarmFullScreenPermission();
+                              flashSaved(
+                                granted
+                                  ? 'Full-screen alarm enabled'
+                                  : 'Allow full-screen alarm access'
+                              );
+                            } catch (error) {
+                              console.error('Unable to request full-screen alarm access', error);
+                              flashSaved('Unable to open alarm access settings');
+                            }
+                          }}
+                          className="self-start px-gutter-sm py-gutter-xs bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border border-light-outline dark:border-dark-outline rounded-xs font-mono text-label-sm uppercase"
+                        >
+                          Allow full-screen alarm
+                        </button>
+                      )}
+                      {fullScreenAlarmPermission === true && (
+                        <p className="font-mono text-label-sm uppercase text-success">
+                          Full-screen alarm access ready
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               {exactAlarmPermission && exactAlarmPermission !== 'unsupported' && (
                 <div className="flex items-center justify-between gap-gutter-sm">
@@ -535,54 +699,14 @@ export const SettingsPage: React.FC = () => {
           </h2>
 
           <div className="bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline rounded-sm divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-            <div className="p-gutter-lg flex flex-col gap-gutter-sm">
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <div className="flex flex-col gap-gutter-xs">
-                  <span className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
-                    Add to home screen
-                  </span>
-                  <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Install Cadence with quick Add task &amp; Routine shortcuts.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (canInstall) {
-                      const out = await installApp();
-                      flashSaved(out === 'accepted' ? 'Installed' : 'Dismissed');
-                    } else {
-                      setShowInstallHelp((v) => !v);
-                    }
-                  }}
-                  className="shrink-0 inline-flex items-center justify-center px-gutter-md py-gutter-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border border-light-outline dark:border-dark-outline rounded-sm font-body text-body-sm hover:opacity-90"
-                >
-                  {canInstall ? 'Install' : 'How to'}
-                </button>
-              </div>
-              {showInstallHelp && (
-                <div className="p-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-sm font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex flex-col gap-1">
-                  <span>
-                    <strong className="text-light-on-surface dark:text-dark-on-surface">Android / Chrome:</strong> Menu (⋮) → Add to Home screen / Install app.
-                  </span>
-                  <span>
-                    <strong className="text-light-on-surface dark:text-dark-on-surface">iPhone / Safari:</strong> Share (□↑) → Add to Home Screen.
-                  </span>
-                  <span>
-                    <strong className="text-light-on-surface dark:text-dark-on-surface">Desktop Chrome / Edge:</strong> Click the install icon in the address bar.
-                  </span>
-                </div>
-              )}
-            </div>
-
             <div className="p-gutter-lg flex flex-col gap-gutter-md">
               <div className="flex items-center justify-between gap-gutter-sm">
                 <div className="flex flex-col gap-gutter-xs">
                   <span className="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface">
-                    Tasks widget preview
+                    Home screen widget
                   </span>
                   <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Live preview adapted for {darkMode ? 'dark' : 'light'} mode.
+                    Pin the task widget to your launcher.
                   </span>
                 </div>
                 <button
@@ -593,20 +717,6 @@ export const SettingsPage: React.FC = () => {
                   Pin widget
                 </button>
               </div>
-
-              <WidgetModelPreview
-                tasks={tasks}
-                routines={routines}
-                todayIso={todayIso}
-                todayIndex={todayIndex}
-                now={now}
-                clock24={prefs.clock24}
-                onToggleTask={toggleTask}
-                onAddTask={() => {
-                  window.location.hash = '/add';
-                }}
-                onOpenApp={() => navigate('calendar')}
-              />
             </div>
           </div>
         </section>

@@ -29,6 +29,7 @@ export interface Task {
   day: number; // 0 = SAT .. 6 = FRI
   date?: string; // ISO YYYY-MM-DD (any date)
   hour: number | null; // null = all-day
+  minuteOfDay?: number; // Optional for compatibility with existing tasks
   duration: string;
   title: string;
   tag: TaskTag;
@@ -39,11 +40,21 @@ export interface RoutineItem {
   id: string;
   day: number; // 0 = SAT .. 6 = FRI
   hour: number; // 8..16
-  span: number; // 1..3
+  span: number; // positive whole hours
+  minuteOfDay?: number;
   course: string;
   faculty: string;
   category: RoutineCategory;
   note: string;
+}
+
+export interface CourseCatalogEntry {
+  id: string;
+  code: string;
+  name: string;
+  faculty: string;
+  room: string;
+  span?: number;
 }
 
 export interface Preferences {
@@ -56,6 +67,10 @@ export interface Preferences {
   routineTodayOnly: boolean;
   reminders: boolean;
   reminderLeadMinutes: number;
+  classWakeAlarmEnabled: boolean;
+  classWakeMinutesBefore: number;
+  routineStartHour: number;
+  routineEndHour: number;
 }
 
 export type CtStatus = 'done' | 'scheduled' | 'pending';
@@ -69,6 +84,7 @@ export interface CtEntry {
 export interface CtCourse {
   id: string;
   code: string;
+  name?: string;
   faculty?: string;
   cts: CtEntry[];
 }

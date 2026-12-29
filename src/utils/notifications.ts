@@ -1,7 +1,13 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { ReminderKind, Task } from '../types';
-import { formatHour, getTaskIso, parseIsoDate } from './date';
+import { ReminderKind, RoutineItem, Task } from '../types';
+import {
+  formatTaskTime,
+  formatTimeMinutes,
+  getTaskIso,
+  getTaskStartMinutes,
+  parseIsoDate,
+} from './date';
 
 export type PermissionState = NotificationPermission | 'unsupported';
 export type ExactAlarmPermissionState = 'granted' | 'denied' | 'unsupported';
@@ -9,6 +15,37 @@ export type ExactAlarmPermissionState = 'granted' | 'denied' | 'unsupported';
 export const CHANNEL_ID = 'cadence_reminders';
 export const ACTION_PRE_TYPE = 'TASK_PRE_REMINDER';
 export const ACTION_POST_TYPE = 'TASK_POST_REMINDER';
+const CLASS_WAKE_KIND = 'class-wake';
+const ROUTINE_WEEKDAYS = [
+  7,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+];
+
+interface ClassAlarmSchedule {
+  id: number;
+  routineId: string;
+  weekday: number;
+  hour: number;
+  minute: number;
+  title: string;
+  body: string;
+}
+
+interface ClassAlarmsPlugin {
+  sync(options: { enabled: boolean; alarms: ClassAlarmSchedule[] }): Promise<{
+    scheduled: number;
+    exactAlarmGranted: boolean;
+  }>;
+  checkFullScreenPermission(): Promise<{ granted: boolean }>;
+  requestFullScreenPermission(): Promise<void>;
+}
+
+const ClassAlarms = registerPlugin<ClassAlarmsPlugin>('ClassAlarms');
 
 function hashToInt(str: string): number {
   let h = 2166136261;
@@ -21,6 +58,22 @@ function hashToInt(str: string): number {
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform();
+}
+
+export function supportsPersistentClassAlarms(): boolean {
+  return Capacitor.getPlatform() === 'android';
+}
+
+export async function checkClassAlarmFullScreenPermission(): Promise<boolean> {
+  if (!supportsPersistentClassAlarms()) return false;
+  const result = await ClassAlarms.checkFullScreenPermission();
+  return result.granted;
+}
+
+export async function requestClassAlarmFullScreenPermission(): Promise<boolean> {
+  if (!supportsPersistentClassAlarms()) return false;
+  await ClassAlarms.requestFullScreenPermission();
+  return checkClassAlarmFullScreenPermission();
 }
 
 export function getNotificationPermission(): PermissionState {
@@ -176,14 +229,9 @@ export async function syncNativeTaskNotifications(
       if (task.done || task.hour === null) continue;
 
       const baseDate = parseIsoDate(getTaskIso(task));
-      const startAt = new Date(
-        baseDate.getFullYear(),
-        baseDate.getMonth(),
-        baseDate.getDate(),
-        task.hour,
-        0,
-        0
-      );
+      const startMinutes = getTaskStartMinutes(task);
+      const startAt = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      startAt.setMinutes(startMinutes);
       const preAt = new Date(startAt.getTime() - leadMinutes * 60 * 1000);
       const postAt = new Date(startAt.getTime() + 60 * 60 * 1000);
 
@@ -191,7 +239,7 @@ export async function syncNativeTaskNotifications(
         toSchedule.push({
           id: hashToInt(`${task.id}:pre`),
           title: `Upcoming · ${task.title}`,
-          body: `Starts in ${leadMinutes} min · ${formatHour(task.hour, clock24)}`,
+          body: `Starts in ${leadMinutes} min · ${formatTaskTime(task, clock24)}`,
           channelId: CHANNEL_ID,
           actionTypeId: ACTION_PRE_TYPE,
           isExactNotification: exactAlarmGranted,
@@ -204,7 +252,7 @@ export async function syncNativeTaskNotifications(
         toSchedule.push({
           id: hashToInt(`${task.id}:post`),
           title: `Time's up · ${task.title}`,
-          body: `Finished ${formatHour(task.hour + 1, clock24)}? Mark complete or reschedule.`,
+          body: `Finished ${formatTimeMinutes(startMinutes + 60, clock24)}? Mark complete or reschedule.`,
           channelId: CHANNEL_ID,
           actionTypeId: ACTION_POST_TYPE,
           isExactNotification: exactAlarmGranted,
@@ -221,11 +269,67 @@ export async function syncNativeTaskNotifications(
 
   const scheduledIds = new Set(toSchedule.map((notification) => notification.id));
   const staleIds = pending.notifications
-    .filter((notification) => !scheduledIds.has(notification.id))
+    .filter(
+      (notification) =>
+        notification.extra?.kind !== CLASS_WAKE_KIND && !scheduledIds.has(notification.id)
+    )
     .map((notification) => ({ id: notification.id }));
   if (staleIds.length > 0) {
     await LocalNotifications.cancel({ notifications: staleIds });
   }
+}
+
+export async function syncNativeClassWakeAlarms(
+  routines: RoutineItem[],
+  enabled: boolean,
+  minutesBefore: number,
+  clock24: boolean
+): Promise<void> {
+  if (!supportsPersistentClassAlarms()) return;
+  if (enabled && (!Number.isSafeInteger(minutesBefore) || minutesBefore < 1 || minutesBefore > 1440)) {
+    throw new RangeError('Class wake-up time must be between 1 and 1440 minutes before class.');
+  }
+
+  const notificationAccess =
+    enabled && (await LocalNotifications.checkPermissions()).display === 'granted';
+  const exactAlarmGranted =
+    notificationAccess && (await checkExactAlarmPermission()) === 'granted';
+  const alarms: ClassAlarmSchedule[] = [];
+
+  if (notificationAccess && exactAlarmGranted) {
+    for (const routine of routines) {
+      const startMinutes = routine.minuteOfDay ?? routine.hour * 60;
+      if (
+        !routine.id ||
+        !Number.isInteger(routine.day) ||
+        routine.day < 0 ||
+        routine.day >= ROUTINE_WEEKDAYS.length ||
+        !Number.isInteger(startMinutes) ||
+        startMinutes < 0 ||
+        startMinutes >= 1440
+      ) {
+        continue;
+      }
+
+      const wakeMinuteOfWeek =
+        ((routine.day * 1440 + startMinutes - minutesBefore) % (7 * 1440) + 7 * 1440) %
+        (7 * 1440);
+      const wakeDay = Math.floor(wakeMinuteOfWeek / 1440);
+      const wakeMinutes = wakeMinuteOfWeek % 1440;
+
+      alarms.push({
+        id: hashToInt(`${routine.id}:class-wake`),
+        routineId: routine.id,
+        weekday: ROUTINE_WEEKDAYS[wakeDay],
+        hour: Math.floor(wakeMinutes / 60),
+        minute: wakeMinutes % 60,
+        title: 'Wake up for class',
+        body: `${routine.course} starts in ${minutesBefore} min · ${formatTimeMinutes(startMinutes, clock24)}`,
+      });
+    }
+  }
+
+  await ClassAlarms.sync({ enabled, alarms });
 }
 
 export async function sendPhoneNotification(options: {

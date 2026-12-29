@@ -92,7 +92,7 @@ const RouterView: React.FC = () => {
           role="alert"
           className="mx-auto w-full max-w-[480px] border-b border-amber-700 bg-amber-100 px-4 py-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100"
         >
-          Task reminders could not be updated. Check notification and alarm access in Settings.
+          Scheduled reminders and class alarms could not be updated. Check notification and alarm access in Settings.
         </p>
       )}
       <ReminderToast

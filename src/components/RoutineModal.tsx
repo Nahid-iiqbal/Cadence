@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { DAYS, ROUTINE_SLOTS } from '../data/defaults';
-import { RoutineCategory, RoutineItem } from '../types';
-import { formatHour } from '../utils/date';
+import { DAYS } from '../data/defaults';
+import { CourseCatalogEntry, RoutineCategory, RoutineItem } from '../types';
 
 interface RoutineModalProps {
   open: boolean;
   initialDay: number;
   initialHour: number;
   editingItem: RoutineItem | null;
-  clock24: boolean;
+  courses: CourseCatalogEntry[];
   onClose: () => void;
   onSave: (input: {
     course: string;
@@ -16,6 +15,7 @@ interface RoutineModalProps {
     note: string;
     day: number;
     hour: number;
+    minuteOfDay: number;
     span: number;
     category: RoutineCategory;
   }) => void;
@@ -27,52 +27,78 @@ export const RoutineModal: React.FC<RoutineModalProps> = ({
   initialDay,
   initialHour,
   editingItem,
-  clock24,
+  courses,
   onClose,
   onSave,
   onDelete,
 }) => {
   const [course, setCourse] = useState('');
+  const [selectedCourseId, setSelectedCourseId] = useState('');
   const [faculty, setFaculty] = useState('');
   const [note, setNote] = useState('');
   const [day, setDay] = useState(initialDay);
-  const [hour, setHour] = useState(initialHour);
+  const [timeValue, setTimeValue] = useState(`${String(initialHour).padStart(2, '0')}:00`);
   const [category, setCategory] = useState<RoutineCategory>('Theoretical');
-  const [span, setSpan] = useState(1);
+  const [span, setSpan] = useState('1');
+  const [durationError, setDurationError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     if (editingItem) {
       setCourse(editingItem.course);
+      setSelectedCourseId(
+        courses.find((savedCourse) => editingItem.course === `${savedCourse.code} · ${savedCourse.name}`)
+          ?.id ?? ''
+      );
       setFaculty(editingItem.faculty);
       setNote(editingItem.note);
       setDay(editingItem.day);
-      setHour(editingItem.hour);
+      const startMinutes = editingItem.minuteOfDay ?? editingItem.hour * 60;
+      setTimeValue(
+        `${String(Math.floor(startMinutes / 60)).padStart(2, '0')}:${String(startMinutes % 60).padStart(2, '0')}`
+      );
       setCategory(editingItem.category);
-      setSpan(editingItem.span);
+      setSpan(String(editingItem.span));
     } else {
       setCourse('');
+      setSelectedCourseId('');
       setFaculty('');
       setNote('');
       setDay(initialDay);
-      setHour(initialHour);
+      setTimeValue(`${String(initialHour).padStart(2, '0')}:00`);
       setCategory('Theoretical');
-      setSpan(1);
+      setSpan('1');
     }
-  }, [open, editingItem, initialDay, initialHour]);
+    setDurationError('');
+  }, [open, editingItem, initialDay, initialHour, courses]);
 
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!course.trim() || !faculty.trim()) return;
+    const [selectedHour, selectedMinute] = timeValue.split(':').map(Number);
+    const duration = Number(span);
+    if (
+      !course.trim() ||
+      !faculty.trim() ||
+      !/^\d{2}:\d{2}$/.test(timeValue) ||
+      selectedHour > 23 ||
+      selectedMinute > 59 ||
+      !/^\d+$/.test(span) ||
+      !Number.isSafeInteger(duration) ||
+      duration < 1
+    ) {
+      setDurationError('Duration must be a positive whole number of hours.');
+      return;
+    }
     onSave({
       course: course.trim(),
       faculty: faculty.trim(),
       note: note.trim(),
       day,
-      hour,
-      span,
+      hour: selectedHour,
+      minuteOfDay: selectedHour * 60 + selectedMinute,
+      span: duration,
       category,
     });
     onClose();
@@ -101,6 +127,33 @@ export const RoutineModal: React.FC<RoutineModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Use saved course
+            </span>
+            <select
+              value={selectedCourseId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSelectedCourseId(id);
+                const savedCourse = courses.find((item) => item.id === id);
+                if (!savedCourse) return;
+                setCourse(`${savedCourse.code} · ${savedCourse.name}`);
+                setFaculty(savedCourse.faculty);
+                setNote(savedCourse.room);
+                if (savedCourse.span !== undefined) setSpan(String(savedCourse.span));
+              }}
+              className="w-full px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-body text-body-md"
+            >
+              <option value="">Enter course details manually</option>
+              {courses.map((savedCourse) => (
+                <option key={savedCourse.id} value={savedCourse.id}>
+                  {savedCourse.code} · {savedCourse.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <label className="flex flex-col gap-gutter-xs">
             <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Course name
@@ -163,19 +216,16 @@ export const RoutineModal: React.FC<RoutineModalProps> = ({
 
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Fixed time
+                Class time
               </span>
-              <select
-                value={hour}
-                onChange={(e) => setHour(parseInt(e.target.value, 10))}
+              <input
+                type="time"
+                step="60"
+                required
+                value={timeValue}
+                onChange={(e) => setTimeValue(e.target.value)}
                 className="w-full px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-mono text-body-sm tabular-nums focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
-              >
-                {ROUTINE_SLOTS.map((s) => (
-                  <option key={s.hour} value={s.hour}>
-                    {formatHour(s.hour, clock24)}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
           </div>
 
@@ -198,17 +248,28 @@ export const RoutineModal: React.FC<RoutineModalProps> = ({
 
             <label className="flex flex-col gap-gutter-xs">
               <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Duration (slots)
+                Duration (hours)
               </span>
-              <select
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                pattern="[0-9]+"
                 value={span}
-                onChange={(e) => setSpan(parseInt(e.target.value, 10))}
+                onChange={(e) => {
+                  if (/^\d*$/.test(e.target.value)) {
+                    setSpan(e.target.value);
+                    setDurationError('');
+                  }
+                }}
+                placeholder="e.g. 2"
                 className="w-full px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-body text-body-md focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
-              >
-                <option value={1}>1 hour (Lecture)</option>
-                <option value={2}>2 hours (Lab)</option>
-                <option value={3}>3 hours (Lab)</option>
-              </select>
+              />
+              {durationError && (
+                <span role="alert" className="font-body text-body-sm text-error dark:text-red-400">
+                  {durationError}
+                </span>
+              )}
             </label>
           </div>
 

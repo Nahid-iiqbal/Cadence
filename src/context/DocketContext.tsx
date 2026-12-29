@@ -6,6 +6,7 @@ import {
 import {
   ActivityEvent,
   CalendarMode,
+  CourseCatalogEntry,
   CtCourse,
   CtEntry,
   Preferences,
@@ -18,9 +19,13 @@ import {
 } from '../types';
 import {
   formatHour,
+  formatTaskTime,
   formatShortDate,
+  formatTimeMinutes,
   getDayIndexFromIso,
   getSaturdayStartIso,
+  getTaskSortMinutes,
+  getTaskStartMinutes,
   getTaskIso,
   getTodayIso,
 } from '../utils/date';
@@ -33,20 +38,25 @@ import {
 import {
   checkNotificationPermission,
   checkExactAlarmPermission,
+  checkClassAlarmFullScreenPermission,
   ExactAlarmPermissionState,
   getNotificationPermission,
   initNativeNotifications,
   isNativeAndroid,
   PermissionState,
+  requestClassAlarmFullScreenPermission as requestClassAlarmFullScreenPermissionUtil,
   requestExactAlarmPermission,
   requestNotificationPermission,
   sendPhoneNotification,
+  supportsPersistentClassAlarms,
+  syncNativeClassWakeAlarms,
   syncNativeTaskNotifications,
 } from '../utils/notifications';
 
 const KEYS = {
   tasks: 'cadence_academic_docs_v3',
   routines: 'cadence_academic_routine_v7',
+  courseCatalog: 'cadence_course_catalog_v1',
   prefs: 'docket_prefs',
   theme: 'cadence_theme',
   activity: 'docket_activity_v1',
@@ -115,6 +125,10 @@ interface DocketContextValue {
   tasks: Task[];
   visibleTasks: Task[];
   routines: RoutineItem[];
+  courseCatalog: CourseCatalogEntry[];
+  addCatalogCourse: (input: Omit<CourseCatalogEntry, 'id'>) => void;
+  updateCatalogCourse: (id: string, input: Omit<CourseCatalogEntry, 'id'>) => void;
+  deleteCatalogCourse: (id: string) => void;
   prefs: Preferences;
   darkMode: boolean;
   activity: ActivityEvent[];
@@ -123,10 +137,10 @@ interface DocketContextValue {
   selectedDay: number;
   setSelectedDay: (day: number) => void;
   toggleTask: (id: string) => void;
-  addTask: (input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null }) => void;
+  addTask: (input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null; minuteOfDay: number | null }) => void;
   updateTask: (
     id: string,
-    input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null }
+    input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null; minuteOfDay: number | null }
   ) => void;
   deleteTask: (id: string) => void;
   clearCompleted: () => number;
@@ -136,6 +150,7 @@ interface DocketContextValue {
     note: string;
     day: number;
     hour: number;
+    minuteOfDay: number;
     span: number;
     category: RoutineCategory;
   }) => void;
@@ -147,6 +162,7 @@ interface DocketContextValue {
       note: string;
       day: number;
       hour: number;
+      minuteOfDay: number;
       span: number;
       category: RoutineCategory;
     }
@@ -157,8 +173,11 @@ interface DocketContextValue {
   resetAll: () => void;
   notificationPermission: PermissionState;
   exactAlarmPermission: ExactAlarmPermissionState | null;
+  fullScreenAlarmPermission: boolean | null;
   enableNotifications: () => Promise<PermissionState>;
+  enableClassWakeNotifications: () => Promise<PermissionState>;
   enableExactAlarms: () => Promise<ExactAlarmPermissionState>;
+  requestClassAlarmFullScreenPermission: () => Promise<boolean>;
   sendTestReminder: (kind?: 'pre' | 'post') => Promise<boolean>;
   activeReminder: ReminderToast | null;
   dismissReminder: () => void;
@@ -173,7 +192,7 @@ interface DocketContextValue {
   updateCtEntry: (courseId: string, ctIdx: number, entry: CtEntry) => void;
   resetCtEntry: (courseId: string, ctIdx: number) => void;
   addCtEntry: (courseId: string) => void;
-  addCtCourse: (code: string, faculty?: string) => void;
+  addCtCourse: (code: string, faculty?: string, name?: string) => void;
   now: Date;
   todayIso: string;
   todayIndex: number;
@@ -227,6 +246,16 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ? saved.filter((routine) => !SEEDED_IDS.routines.has(routine.id))
       : [];
   });
+  const [courseCatalog, setCourseCatalog] = useState<CourseCatalogEntry[]>(() => {
+    const saved = readStorage<
+      (CourseCatalogEntry & { hour?: number; minuteOfDay?: number; day?: number })[] | null
+    >(KEYS.courseCatalog, null);
+    return Array.isArray(saved)
+      ? dedupeById(
+          saved.map(({ hour: _hour, minuteOfDay: _minuteOfDay, day: _day, ...course }) => course)
+        )
+      : [];
+  });
   const [prefs, setPrefs] = useState<Preferences>(() => {
     const saved = readStorage<Partial<Preferences>>(KEYS.prefs, {});
     return {
@@ -273,6 +302,9 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [exactAlarmPermission, setExactAlarmPermission] = useState<ExactAlarmPermissionState | null>(
     () => (isNativeAndroid() ? null : 'unsupported')
   );
+  const [fullScreenAlarmPermission, setFullScreenAlarmPermission] = useState<boolean | null>(
+    () => (supportsPersistentClassAlarms() ? null : false)
+  );
   const [activeReminder, setActiveReminder] = useState<ReminderToast | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const notifiedRef = useRef<Set<string>>(
@@ -282,6 +314,28 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const exactAlarmPromptRequestedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const nativeReminderSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    if (!supportsPersistentClassAlarms()) return;
+    let active = true;
+    const refreshFullScreenPermission = () => {
+      void checkClassAlarmFullScreenPermission()
+        .then((granted) => {
+          if (active) setFullScreenAlarmPermission(granted);
+        })
+        .catch((error: unknown) => {
+          console.error('Unable to check full-screen alarm access', error);
+        });
+    };
+    refreshFullScreenPermission();
+    window.addEventListener('focus', refreshFullScreenPermission);
+    document.addEventListener('visibilitychange', refreshFullScreenPermission);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshFullScreenPermission);
+      document.removeEventListener('visibilitychange', refreshFullScreenPermission);
+    };
+  }, []);
 
   const persistStorage = useCallback((key: string, value: unknown) => {
     const saved = writeStorage(key, value);
@@ -325,7 +379,13 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
       setNotificationPermission(permission);
-      if (!isNativeAndroid() || permission !== 'granted' || !prefs.reminders) return;
+      if (
+        !isNativeAndroid() ||
+        permission !== 'granted' ||
+        (!prefs.reminders && !prefs.classWakeAlarmEnabled)
+      ) {
+        return;
+      }
 
       const exactAlarmPermission = await checkExactAlarmPermission();
       setExactAlarmPermission(exactAlarmPermission);
@@ -374,17 +434,25 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [persistStorage]);
 
-  // Keep native Android AlarmManager notifications synced with task list & lead time
+  // Keep native scheduled notifications synced with tasks and recurring class alarms.
   useEffect(() => {
     if (!isNativeAndroid()) return;
     let active = true;
     const syncPromise = nativeReminderSyncQueueRef.current.then(() =>
-      syncNativeTaskNotifications(
-        tasks,
-        prefs.reminders,
-        prefs.reminderLeadMinutes || 15,
-        prefs.clock24
-      )
+      Promise.all([
+        syncNativeTaskNotifications(
+          tasks,
+          prefs.reminders,
+          prefs.reminderLeadMinutes || 15,
+          prefs.clock24
+        ),
+        syncNativeClassWakeAlarms(
+          routines,
+          prefs.classWakeAlarmEnabled,
+          prefs.classWakeMinutesBefore,
+          prefs.clock24
+        ),
+      ]).then(() => undefined)
     );
     nativeReminderSyncQueueRef.current = syncPromise.catch((error: unknown) => {
       console.error('Unable to sync task reminders', error);
@@ -398,7 +466,16 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       active = false;
     };
-  }, [tasks, prefs.reminders, prefs.reminderLeadMinutes, prefs.clock24, notificationPermission]);
+  }, [
+    tasks,
+    routines,
+    prefs.reminders,
+    prefs.reminderLeadMinutes,
+    prefs.classWakeAlarmEnabled,
+    prefs.classWakeMinutesBefore,
+    prefs.clock24,
+    notificationPermission,
+  ]);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -426,6 +503,10 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     persistStorage(KEYS.routines, routines);
   }, [routines, persistStorage]);
+
+  useEffect(() => {
+    persistStorage(KEYS.courseCatalog, courseCatalog);
+  }, [courseCatalog, persistStorage]);
 
   useEffect(() => {
     persistStorage(KEYS.prefs, prefs);
@@ -499,8 +580,8 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       tasks.forEach((task) => {
         if (task.done || getTaskIso(task, currentSat) !== currentIso || task.hour === null) return;
-        const startMinutes = task.hour * 60;
-        const endMinutes = (task.hour + 1) * 60;
+        const startMinutes = getTaskStartMinutes(task);
+        const endMinutes = startMinutes + 60;
 
         // 1. Pre-task reminder (before start, configured lead time)
         const diffPre = startMinutes - nowMinutes;
@@ -509,7 +590,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (!notifiedRef.current.has(preKey)) {
             notifiedRef.current.add(preKey);
             persistStorage(KEYS.notified, Array.from(notifiedRef.current).slice(-60));
-            const subtitle = `Starts in ${diffPre} min · ${formatHour(task.hour, prefs.clock24)}`;
+            const subtitle = `Starts in ${diffPre} min · ${formatTaskTime(task, prefs.clock24)}`;
             showReminderToast({
               id: makeId('rem'),
               taskId: task.id,
@@ -535,7 +616,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (!notifiedRef.current.has(postKey)) {
             notifiedRef.current.add(postKey);
             persistStorage(KEYS.notified, Array.from(notifiedRef.current).slice(-60));
-            const subtitle = `Finished ${formatHour(task.hour + 1, prefs.clock24)}? Mark complete or reschedule.`;
+            const subtitle = `Finished ${formatTimeMinutes(endMinutes, prefs.clock24)}? Mark complete or reschedule.`;
             showReminderToast({
               id: makeId('rem'),
               taskId: task.id,
@@ -640,7 +721,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const da = getTaskIso(a, satIso);
       const db = getTaskIso(b, satIso);
       if (da !== db) return da.localeCompare(db);
-      return (a.hour ?? 99) - (b.hour ?? 99);
+      return getTaskSortMinutes(a) - getTaskSortMinutes(b);
     });
     const pendingCount = widgetTasks.filter((t) => !t.done).length;
     const shownItems = widgetTasks.slice(0, 3);
@@ -653,7 +734,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const routineGrid = gridDayIndices.map((dayIdx) => {
       const items = routines
         .filter((r) => r.day === dayIdx)
-        .sort((a, b) => a.hour - b.hour)
+        .sort((a, b) => (a.minuteOfDay ?? a.hour * 60) - (b.minuteOfDay ?? b.hour * 60))
         .map((r) => ({
           hour: r.hour,
           span: Math.max(1, Math.min(3, r.span || 1)),
@@ -670,10 +751,10 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
     const todayRoutineItems = routines
       .filter((r) => r.day === todayIndex)
-      .sort((a, b) => a.hour - b.hour)
+      .sort((a, b) => (a.minuteOfDay ?? a.hour * 60) - (b.minuteOfDay ?? b.hour * 60))
       .map((r) => {
-        const startMin = r.hour * 60;
-        const endMin = (r.hour + Math.max(1, r.span || 1)) * 60;
+        const startMin = r.minuteOfDay ?? r.hour * 60;
+        const endMin = startMin + Math.max(1, r.span || 1) * 60;
         const status =
           nowMinutes >= endMin ? 'done' : nowMinutes >= startMin ? 'active' : 'upcoming';
         const progress =
@@ -683,7 +764,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ? Math.max(0, Math.min(100, Math.round(((nowMinutes - startMin) / (endMin - startMin)) * 100)))
               : 0;
         return {
-          time: formatHour(r.hour, prefs.clock24),
+          time: formatTimeMinutes(startMin, prefs.clock24),
           title: r.note ? `${r.course} · ${r.note}` : r.course,
           status,
           progress,
@@ -703,7 +784,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: t.id,
         title: t.title,
         done: t.done,
-        time: `${formatShortDate(getTaskIso(t, satIso)).toUpperCase()} · ${t.hour === null ? 'All-day' : formatHour(t.hour, prefs.clock24)}`,
+        time: `${formatShortDate(getTaskIso(t, satIso)).toUpperCase()} · ${t.hour === null ? 'All-day' : formatTaskTime(t, prefs.clock24)}`,
         tag: t.tag === 'Extra Class' ? 'Extra' : t.tag === 'Rescheduled' ? 'Resched' : t.tag,
       })),
       routineGrid,
@@ -736,19 +817,22 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  const addTask = (input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null }) => {
+  const addTask = (input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null; minuteOfDay: number | null }) => {
     const resolvedDate =
       input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date)
         ? input.date
         : getTaskIso({ id: '', day: input.day, hour: null, duration: '', title: '', tag: 'Thesis', done: false });
     const resolvedDay = getDayIndexFromIso(resolvedDate);
     const duration =
-      input.hour === null ? 'All-day' : `${formatHour(input.hour, true)}–${formatHour(input.hour + 1, true)}`;
+      input.hour === null || input.minuteOfDay === null
+        ? 'All-day'
+        : `${formatTimeMinutes(input.minuteOfDay, true)}–${formatTimeMinutes(input.minuteOfDay + 60, true)}`;
     const newTask: Task = {
       id: makeId('t'),
       day: resolvedDay,
       date: resolvedDate,
       hour: input.hour,
+      minuteOfDay: input.minuteOfDay ?? undefined,
       duration,
       title: input.title,
       tag: input.tag,
@@ -760,7 +844,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       pushActivity({
         kind: input.tag === 'Extra Class' ? 'extra' : 'rescheduled',
         title: input.title,
-        subtitle: `${input.tag} on ${resolvedDate}${input.hour !== null ? ` · ${formatHour(input.hour, prefs.clock24)}` : ''}`,
+        subtitle: `${input.tag} on ${resolvedDate}${input.hour !== null ? ` · ${formatTimeMinutes(input.minuteOfDay ?? input.hour * 60, prefs.clock24)}` : ''}`,
         badge: input.tag === 'Extra Class' ? 'Extra' : 'Resched',
       });
     }
@@ -768,7 +852,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateTask = (
     id: string,
-    input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null }
+    input: { title: string; tag: TaskTag; day: number; date?: string; hour: number | null; minuteOfDay: number | null }
   ) => {
     const resolvedDate =
       input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date)
@@ -776,7 +860,9 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : getTaskIso({ id: '', day: input.day, hour: null, duration: '', title: '', tag: 'Thesis', done: false });
     const resolvedDay = getDayIndexFromIso(resolvedDate);
     const duration =
-      input.hour === null ? 'All-day' : `${formatHour(input.hour, true)}–${formatHour(input.hour + 1, true)}`;
+      input.hour === null || input.minuteOfDay === null
+        ? 'All-day'
+        : `${formatTimeMinutes(input.minuteOfDay, true)}–${formatTimeMinutes(input.minuteOfDay + 60, true)}`;
     setTasks((prev) =>
       prev.map((t) =>
         t.id === id
@@ -787,6 +873,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               day: resolvedDay,
               date: resolvedDate,
               hour: input.hour,
+              minuteOfDay: input.minuteOfDay ?? undefined,
               duration,
             }
           : t
@@ -815,6 +902,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     note: string;
     day: number;
     hour: number;
+    minuteOfDay: number;
     span: number;
     category: RoutineCategory;
   }) => {
@@ -825,7 +913,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushActivity({
       kind: 'routine',
       title: `${input.course} · ${input.faculty}`,
-      subtitle: `Added to ${d.code} ${formatHour(input.hour, prefs.clock24)}`,
+      subtitle: `Added to ${d.code} ${formatTimeMinutes(input.minuteOfDay, prefs.clock24)}`,
       badge: 'Routine',
     });
   };
@@ -838,6 +926,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       note: string;
       day: number;
       hour: number;
+      minuteOfDay: number;
       span: number;
       category: RoutineCategory;
     }
@@ -849,6 +938,18 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteRoutine = (id: string) => {
     setRoutines((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const addCatalogCourse = (input: Omit<CourseCatalogEntry, 'id'>) => {
+    setCourseCatalog((prev) => [...prev, { id: makeId('course'), ...input }]);
+  };
+
+  const updateCatalogCourse = (id: string, input: Omit<CourseCatalogEntry, 'id'>) => {
+    setCourseCatalog((prev) => prev.map((course) => (course.id === id ? { id, ...input } : course)));
+  };
+
+  const deleteCatalogCourse = (id: string) => {
+    setCourseCatalog((prev) => prev.filter((course) => course.id !== id));
   };
 
   const updatePrefs = (patch: Partial<Preferences>) => {
@@ -863,6 +964,7 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resetAll = () => {
     setTasks([]);
     setRoutines([]);
+    setCourseCatalog([]);
     setPrefs(DEFAULT_PREFS);
     setActivity([]);
     setCtCourses([]);
@@ -900,12 +1002,13 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
-  const addCtCourse = (code: string, faculty?: string) => {
+  const addCtCourse = (code: string, faculty?: string, name?: string) => {
     setCtCourses((prev) => [
       ...prev,
       {
         id: makeId('c'),
         code,
+        name,
         faculty: faculty || 'Theory',
         cts: [
           { status: 'pending', score: null, note: '' },
@@ -939,6 +1042,19 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const result = await requestExactAlarmPermission();
     setExactAlarmPermission(result);
     return result;
+  };
+
+  const enableClassWakeNotifications = async (): Promise<PermissionState> => {
+    const result = await requestNotificationPermission();
+    setNotificationPermission(result);
+    if (result === 'granted') await enableExactAlarms();
+    return result;
+  };
+
+  const requestClassAlarmFullScreenPermission = async (): Promise<boolean> => {
+    const granted = await requestClassAlarmFullScreenPermissionUtil();
+    setFullScreenAlarmPermission(granted);
+    return granted;
   };
 
   const sendTestReminder = async (kind: 'pre' | 'post' = 'pre'): Promise<boolean> => {
@@ -984,6 +1100,10 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     tasks,
     visibleTasks,
     routines,
+    courseCatalog,
+    addCatalogCourse,
+    updateCatalogCourse,
+    deleteCatalogCourse,
     prefs,
     darkMode,
     activity,
@@ -1004,8 +1124,11 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     resetAll,
     notificationPermission,
     exactAlarmPermission,
+    fullScreenAlarmPermission,
     enableNotifications,
+    enableClassWakeNotifications,
     enableExactAlarms,
+    requestClassAlarmFullScreenPermission,
     sendTestReminder,
     activeReminder,
     dismissReminder: () => setActiveReminder(null),

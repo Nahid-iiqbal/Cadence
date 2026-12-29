@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AppHeader, IconNavButton } from '../components/AppHeader';
 import { useDocket } from '../context/DocketContext';
 import { CtEntry, CtStatus } from '../types';
@@ -24,7 +25,15 @@ function getBest3Summary(cts: CtEntry[]) {
 }
 
 export const CtTrackerPage: React.FC = () => {
-  const { ctCourses, updateCtEntry, resetCtEntry, addCtEntry, addCtCourse, navigate } = useDocket();
+  const {
+    ctCourses,
+    courseCatalog,
+    updateCtEntry,
+    resetCtEntry,
+    addCtEntry,
+    addCtCourse,
+    navigate,
+  } = useDocket();
 
   const [editMode, setEditMode] = useState(false);
 
@@ -40,6 +49,7 @@ export const CtTrackerPage: React.FC = () => {
   const [courseModalOpen, setCourseModalOpen] = useState(false);
   const [courseCode, setCourseCode] = useState('');
   const [courseFaculty, setCourseFaculty] = useState('');
+  const [selectedCatalogCourseId, setSelectedCatalogCourseId] = useState('');
   const [courseCodeError, setCourseCodeError] = useState(false);
 
   const stats = useMemo(() => {
@@ -112,13 +122,14 @@ export const CtTrackerPage: React.FC = () => {
 
   const handleAddCourse = (e: React.FormEvent) => {
     e.preventDefault();
-    const code = courseCode.trim().toUpperCase();
+    const savedCourse = courseCatalog.find((course) => course.id === selectedCatalogCourseId);
+    const code = savedCourse?.code ?? courseCode.trim().toUpperCase();
     if (!code) {
       setCourseCodeError(true);
       return;
     }
     setCourseCodeError(false);
-    addCtCourse(code, courseFaculty.trim() || undefined);
+    addCtCourse(code, savedCourse?.faculty || courseFaculty.trim() || undefined, savedCourse?.name);
     setCourseModalOpen(false);
   };
 
@@ -270,6 +281,11 @@ export const CtTrackerPage: React.FC = () => {
                       {best3.text}
                     </span>
                   </div>
+                  {c.name && (
+                    <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {c.name}
+                    </span>
+                  )}
 
                   <div className="grid grid-cols-4 gap-gutter-xs">
                     {c.cts.map((ct, idx) => {
@@ -364,6 +380,7 @@ export const CtTrackerPage: React.FC = () => {
           onClick={() => {
             setCourseCode('');
             setCourseFaculty('');
+            setSelectedCatalogCourseId('');
             setCourseCodeError(false);
             setCourseModalOpen(true);
           }}
@@ -389,7 +406,7 @@ export const CtTrackerPage: React.FC = () => {
       </div>
 
       {/* Add / Edit CT Modal */}
-      {ctModalOpen && (
+      {ctModalOpen && createPortal(
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-light-on-surface/40 dark:bg-dark-surface/70 animate-backdrop-enter"
           onClick={(e) => {
@@ -538,11 +555,12 @@ export const CtTrackerPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Add Theory Course Modal */}
-      {courseModalOpen && (
+      {courseModalOpen && createPortal(
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-light-on-surface/40 dark:bg-dark-surface/70 animate-backdrop-enter"
           onClick={(e) => {
@@ -567,6 +585,32 @@ export const CtTrackerPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddCourse} className="flex flex-col gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Use saved course
+                </span>
+                <select
+                  value={selectedCatalogCourseId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedCatalogCourseId(id);
+                    const savedCourse = courseCatalog.find((course) => course.id === id);
+                    if (savedCourse) {
+                      setCourseCode(savedCourse.code);
+                      setCourseFaculty(savedCourse.faculty);
+                    }
+                  }}
+                  className="w-full px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface border border-light-outline dark:border-dark-outline rounded-sm font-body text-body-md"
+                >
+                  <option value="">Enter course details manually</option>
+                  {courseCatalog.map((course) => (
+                    <option key={course.id} value={course.id}>
+                      {course.code} · {course.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <label className="flex flex-col gap-gutter-xs">
                 <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   Course code
@@ -620,7 +664,8 @@ export const CtTrackerPage: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

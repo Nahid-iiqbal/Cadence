@@ -13,8 +13,10 @@ import { CalendarMode, RoutineCategory, RoutineItem, Task } from '../types';
 import {
   formatClockTime,
   formatHour,
+  formatTimeMinutes,
   getDayIndexFromIso,
   getTaskIso,
+  getTaskSortMinutes,
   getWeekDays,
   getWeekHeadingLabel,
   getWeekRangeLabel,
@@ -31,6 +33,7 @@ export const CalendarPage: React.FC = () => {
   const {
     visibleTasks,
     routines,
+    courseCatalog,
     prefs,
     activeMode,
     setActiveMode,
@@ -74,12 +77,15 @@ export const CalendarPage: React.FC = () => {
 
   const dayTasks = weekTasks.filter((t) => getTaskIso(t) === selectedIso);
   const allDayTasks = dayTasks.filter((t) => t.hour === null);
-  const timedTasks = dayTasks.filter((t) => t.hour !== null);
+  const timedTasks = dayTasks
+    .filter((t) => t.hour !== null)
+    .sort((a, b) => getTaskSortMinutes(a) - getTaskSortMinutes(b));
+  const outsideHourTasks = timedTasks.filter((task) => !HOURS.includes(task.hour!));
   const dayRoutines = useMemo(
     () =>
       routines
         .filter((r) => r.day === selectedDayMeta.index)
-        .sort((a, b) => a.hour - b.hour),
+        .sort((a, b) => (a.minuteOfDay ?? a.hour * 60) - (b.minuteOfDay ?? b.hour * 60)),
     [routines, selectedDayMeta.index]
   );
   const [showAllHours, setShowAllHours] = useState(false);
@@ -325,6 +331,8 @@ export const CalendarPage: React.FC = () => {
                 colorCodeByCategory={prefs.routineColors}
                 todayOnlyDefault={prefs.routineTodayOnly}
                 clock24={prefs.clock24}
+                slotStartHour={prefs.routineStartHour}
+                slotEndHour={prefs.routineEndHour}
                 onToggleColorCode={() => updatePrefs({ routineColors: !prefs.routineColors })}
                 onAddAt={openAddRoutine}
                 onEditItem={openEditRoutine}
@@ -508,7 +516,7 @@ export const CalendarPage: React.FC = () => {
                             const isOngoing =
                               selectedDayMeta.isToday && currentHour >= item.hour && currentHour < endHour;
                             const subParts = [
-                              `${formatHour(item.hour, prefs.clock24)}–${formatHour(endHour, prefs.clock24)}`,
+                              `${formatTimeMinutes(item.minuteOfDay ?? item.hour * 60, prefs.clock24)}–${formatTimeMinutes((item.minuteOfDay ?? item.hour * 60) + (item.span || 1) * 60, prefs.clock24)}`,
                               item.note,
                               item.faculty,
                             ].filter(Boolean);
@@ -566,6 +574,22 @@ export const CalendarPage: React.FC = () => {
                   })}
                 </div>
               </section>
+              {outsideHourTasks.length > 0 && (
+                <section className="bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline rounded-sm p-gutter-md flex flex-col gap-gutter-sm">
+                  <h2 className="font-mono text-label-sm font-bold uppercase text-light-on-surface dark:text-dark-on-surface">
+                    Other times
+                  </h2>
+                  {outsideHourTasks.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      clock24={prefs.clock24}
+                      onToggle={toggleTask}
+                      onEdit={openEditTask}
+                    />
+                  ))}
+                </section>
+              )}
             </div>
           )}
         </section>
@@ -626,7 +650,7 @@ export const CalendarPage: React.FC = () => {
         initialDay={routineModalDay}
         initialHour={routineModalHour}
         editingItem={editingRoutine}
-        clock24={prefs.clock24}
+        courses={courseCatalog}
         onClose={() => setRoutineModalOpen(false)}
         onSave={(input) => {
           if (editingRoutine) {
