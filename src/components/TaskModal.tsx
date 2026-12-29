@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { HOURS, TASK_TAGS } from '../data/defaults';
 import { Task, TaskTag } from '../types';
 import {
@@ -42,7 +43,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [tag, setTag] = useState<TaskTag>('Thesis');
   const [date, setDate] = useState<string>(initialDate || addDaysIso(BASE_WEEK_START_ISO, initialDay));
   const [hourVal, setHourVal] = useState<string>(initialHour === null ? 'all-day' : String(initialHour));
-  const [viewportStyle, setViewportStyle] = useState<React.CSSProperties>({});
 
   useEffect(() => {
     if (!open) return;
@@ -59,39 +59,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     }
   }, [open, editingTask, initialDay, initialDate, initialHour]);
 
-  // Keep modal strictly constrained to the visible viewport when Android IME opens
+  // Lock background scroll while dialog is open
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-
-    const updateViewport = () => {
-      const vv = window.visualViewport;
-      if (!vv) {
-        setViewportStyle({ top: 0, height: '100dvh' });
-        return;
-      }
-      setViewportStyle({
-        top: `${Math.max(0, vv.offsetTop)}px`,
-        height: `${Math.max(1, vv.height)}px`,
-      });
-    };
-
-    updateViewport();
-    const vv = window.visualViewport;
-    if (vv) {
-      vv.addEventListener('resize', updateViewport);
-      vv.addEventListener('scroll', updateViewport);
-    }
-    window.addEventListener('resize', updateViewport);
-
     return () => {
       document.body.style.overflow = prevOverflow;
-      if (vv) {
-        vv.removeEventListener('resize', updateViewport);
-        vv.removeEventListener('scroll', updateViewport);
-      }
-      window.removeEventListener('resize', updateViewport);
     };
   }, [open]);
 
@@ -112,10 +86,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
-      style={viewportStyle}
-      className="fixed inset-x-0 z-40 h-[100dvh] flex items-end justify-center bg-black/50 dark:bg-black/70 overflow-hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 dark:bg-black/70 overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -237,6 +210,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

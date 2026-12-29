@@ -598,39 +598,128 @@ export const DocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return tasks.filter((t) => t.tag !== 'Extra Class' && t.tag !== 'Rescheduled');
   }, [tasks, prefs.trackExtra]);
 
-  // Keep native Android home-screen widget synced with today's tasks
+  // Consume task toggles triggered directly from the Android home-screen widget
+  useEffect(() => {
+    const consume = () => {
+      const bridge = (window as unknown as {
+        CadenceWidgetBridge?: { consumePendingTaskToggles?: () => string };
+      }).CadenceWidgetBridge;
+      if (!bridge?.consumePendingTaskToggles) return;
+      try {
+        const raw = bridge.consumePendingTaskToggles();
+        const toggles = JSON.parse(raw) as Record<string, boolean>;
+        if (toggles && typeof toggles === 'object' && Object.keys(toggles).length > 0) {
+          setTasks((prev) =>
+            prev.map((t) =>
+              Object.prototype.hasOwnProperty.call(toggles, t.id)
+                ? { ...t, done: Boolean(toggles[t.id]) }
+                : t
+            )
+          );
+        }
+      } catch {
+        // ignore bridge parse errors
+      }
+    };
+    consume();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') consume();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
+  // Keep native Android home-screen widget synced with tasks & routine
   useEffect(() => {
     const bridge = (window as unknown as {
       CadenceWidgetBridge?: { syncTasks: (payload: string) => void };
     }).CadenceWidgetBridge;
     if (!bridge) return;
-    const upcomingTasks = visibleTasks
-      .filter((t) => !t.done)
-      .sort((a, b) => {
-        const satIso = getSaturdayStartIso(now);
-        const da = getTaskIso(a, satIso);
-        const db = getTaskIso(b, satIso);
-        if (da !== db) return da.localeCompare(db);
-        return (a.hour ?? 99) - (b.hour ?? 99);
+    const satIso = getSaturdayStartIso(now);
+    const widgetTasks = [...visibleTasks].sort((a, b) => {
+      const da = getTaskIso(a, satIso);
+      const db = getTaskIso(b, satIso);
+      if (da !== db) return da.localeCompare(db);
+      return (a.hour ?? 99) - (b.hour ?? 99);
+    });
+    const pendingCount = widgetTasks.filter((t) => !t.done).length;
+    const shownItems = widgetTasks.slice(0, 3);
+    const moreCount = Math.max(0, widgetTasks.length - shownItems.length);
+
+    const gridDayIndices = [0, 1, 2, 3, 4];
+    [5, 6].forEach((idx) => {
+      if (routines.some((r) => r.day === idx)) gridDayIndices.push(idx);
+    });
+    const routineGrid = gridDayIndices.map((dayIdx) => {
+      const items = routines
+        .filter((r) => r.day === dayIdx)
+        .sort((a, b) => a.hour - b.hour)
+        .map((r) => ({
+          hour: r.hour,
+          span: Math.max(1, Math.min(3, r.span || 1)),
+          code: r.course.split('·')[0].trim(),
+          category: r.category || (r.course.toLowerCase().includes('lab') ? 'Sessional' : 'Theoretical'),
+        }));
+      return {
+        day: DAYS[dayIdx].code,
+        isToday: dayIdx === todayIndex,
+        items,
+      };
+    });
+
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const todayRoutineItems = routines
+      .filter((r) => r.day === todayIndex)
+      .sort((a, b) => a.hour - b.hour)
+      .map((r) => {
+        const startMin = r.hour * 60;
+        const endMin = (r.hour + Math.max(1, r.span || 1)) * 60;
+        const status =
+          nowMinutes >= endMin ? 'done' : nowMinutes >= startMin ? 'active' : 'upcoming';
+        const progress =
+          status === 'done'
+            ? 100
+            : status === 'active'
+              ? Math.max(0, Math.min(100, Math.round(((nowMinutes - startMin) / (endMin - startMin)) * 100)))
+              : 0;
+        return {
+          time: formatHour(r.hour, prefs.clock24),
+          title: r.note ? `${r.course} · ${r.note}` : r.course,
+          status,
+          progress,
+        };
       });
+    const routineDoneCount = todayRoutineItems.filter((r) => r.status === 'done').length;
+    const routineTotalCount = todayRoutineItems.length;
+    const routinePct =
+      routineTotalCount === 0 ? 0 : Math.round((routineDoneCount / routineTotalCount) * 100);
+
     const payload = {
-      count: `${upcomingTasks.length} upcoming`,
-        today: `Today · ${formatShortDate(todayIso)}`,
-        darkMode,
-      items: upcomingTasks
-        .slice(0, 3)
-          .map((t) => ({
-            title: t.title,
-            time: t.hour === null ? 'All-day' : formatHour(t.hour, prefs.clock24),
-            tag: t.tag === 'Extra Class' ? 'Extra' : t.tag === 'Rescheduled' ? 'Resched' : t.tag,
-          })),
+      count: `${pendingCount} upcoming`,
+      moreCount,
+      today: `Today · ${formatShortDate(todayIso)}`,
+      darkMode,
+      items: shownItems.map((t) => ({
+        id: t.id,
+        title: t.title,
+        done: t.done,
+        time: `${formatShortDate(getTaskIso(t, satIso)).toUpperCase()} · ${t.hour === null ? 'All-day' : formatHour(t.hour, prefs.clock24)}`,
+        tag: t.tag === 'Extra Class' ? 'Extra' : t.tag === 'Rescheduled' ? 'Resched' : t.tag,
+      })),
+      routineGrid,
+      todayRoutine: {
+        doneCount: routineDoneCount,
+        totalCount: routineTotalCount,
+        pct: routinePct,
+        items: todayRoutineItems.slice(0, 5),
+      },
     };
     try {
       bridge.syncTasks(JSON.stringify(payload));
     } catch {
       // ignore bridge errors
     }
-  }, [visibleTasks, todayIso, now, darkMode, prefs.clock24]);
+  }, [visibleTasks, routines, todayIso, todayIndex, now, darkMode, prefs.clock24]);
 
   const toggleTask = (id: string) => {
     const target = tasks.find((t) => t.id === id);

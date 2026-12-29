@@ -8,8 +8,8 @@ import { TaskModal } from '../components/TaskModal';
 import { TaskRow } from '../components/TaskRow';
 import { WeekWidget } from '../components/WeekWidget';
 import { useDocket } from '../context/DocketContext';
-import { HOURS } from '../data/defaults';
-import { CalendarMode, RoutineItem, Task } from '../types';
+import { HOURS, ROUTINE_CATEGORIES } from '../data/defaults';
+import { CalendarMode, RoutineCategory, RoutineItem, Task } from '../types';
 import {
   formatClockTime,
   formatHour,
@@ -75,6 +75,31 @@ export const CalendarPage: React.FC = () => {
   const dayTasks = weekTasks.filter((t) => getTaskIso(t) === selectedIso);
   const allDayTasks = dayTasks.filter((t) => t.hour === null);
   const timedTasks = dayTasks.filter((t) => t.hour !== null);
+  const dayRoutines = useMemo(
+    () =>
+      routines
+        .filter((r) => r.day === selectedDayMeta.index)
+        .sort((a, b) => a.hour - b.hour),
+    [routines, selectedDayMeta.index]
+  );
+  const [showAllHours, setShowAllHours] = useState(false);
+  const currentHour = now.getHours();
+  const visibleHours = useMemo(() => {
+    if (activeMode !== 'hourly' || !selectedDayMeta.isToday || showAllHours) {
+      return HOURS;
+    }
+    return HOURS.filter((h) => h >= currentHour);
+  }, [activeMode, selectedDayMeta.isToday, showAllHours, currentHour]);
+  const visibleHourlyRoutines = useMemo(() => {
+    if (activeMode !== 'hourly') return [];
+    if (!selectedDayMeta.isToday || showAllHours) return dayRoutines;
+    return dayRoutines.filter((r) => r.hour + (r.span || 1) > currentHour);
+  }, [activeMode, selectedDayMeta.isToday, showAllHours, dayRoutines, currentHour]);
+  const hourlyBlockCount =
+    activeMode === 'hourly'
+      ? visibleHours.reduce((sum, h) => sum + timedTasks.filter((t) => t.hour === h).length, 0) +
+        visibleHourlyRoutines.length
+      : timedTasks.length;
 
   // Task Modal state
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -403,25 +428,63 @@ export const CalendarPage: React.FC = () => {
               )}
 
               <section className="bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline dark:border-dark-outline rounded-sm overflow-hidden">
-                <header className="px-gutter-md py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
-                  <span className="font-mono text-label-sm font-bold uppercase text-light-on-surface dark:text-dark-on-surface">
+                <header className="px-gutter-md py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-xs">
+                  <span className="font-mono text-label-sm font-bold uppercase text-light-on-surface dark:text-dark-on-surface truncate">
                     Time blocks · {selectedDayMeta.code} {selectedDayMeta.date}
+                    {activeMode === 'hourly' && selectedDayMeta.isToday && !showAllHours
+                      ? ` · From ${formatHour(currentHour, prefs.clock24)}`
+                      : ''}
                   </span>
-                  <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                    {timedTasks.length} blocks
-                  </span>
+                  <div className="flex items-center gap-gutter-xs shrink-0">
+                    {activeMode === 'hourly' && selectedDayMeta.isToday && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllHours((v) => !v)}
+                        className="px-gutter-xs py-0.5 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[10px] uppercase text-light-primary dark:text-dark-primary hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors"
+                      >
+                        {showAllHours ? 'From now' : 'Full day'}
+                      </button>
+                    )}
+                    <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                      {hourlyBlockCount} blocks
+                    </span>
+                  </div>
                 </header>
 
                 <div className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-                  {HOURS.map((h) => {
+                  {activeMode === 'hourly' && selectedDayMeta.isToday && !showAllHours && visibleHours.length === 0 ? (
+                    <div className="p-gutter-lg text-center flex flex-col items-center gap-gutter-sm">
+                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        No remaining class hours for today (after {formatHour(HOURS[HOURS.length - 1], prefs.clock24)}).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllHours(true)}
+                        className="px-gutter-md py-gutter-xs rounded-sm border border-light-outline dark:border-dark-outline bg-light-surface-container-low dark:bg-dark-surface-container-low font-mono text-label-sm uppercase text-light-primary dark:text-dark-primary"
+                      >
+                        Show earlier hours
+                      </button>
+                    </div>
+                  ) : visibleHours.map((h) => {
                     const slotTasks = timedTasks.filter((t) => t.hour === h);
+                    const slotRoutines =
+                      activeMode === 'hourly'
+                        ? visibleHourlyRoutines.filter((r) => {
+                            const end = r.hour + (r.span || 1);
+                            if (selectedDayMeta.isToday && !showAllHours && h === currentHour) {
+                              return r.hour <= currentHour && end > currentHour;
+                            }
+                            return r.hour === h;
+                          })
+                        : [];
+                    const hasItems = slotTasks.length > 0 || slotRoutines.length > 0;
                     return (
                       <div key={h} className="grid grid-cols-[62px_1fr] min-h-[52px]">
                         <div className="px-gutter-xs py-gutter-sm border-r border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums flex items-start justify-end">
                           {prefs.clock24 ? formatHour(h, true) : `${h % 12 || 12}${h >= 12 ? 'p' : 'a'}`}
                         </div>
                         <div className="p-gutter-xs flex flex-col gap-gutter-xs relative">
-                          {selectedDayMeta.isToday && h === now.getHours() && (
+                          {selectedDayMeta.isToday && h === currentHour && (
                             <div className="flex items-center gap-gutter-xs mb-gutter-xs">
                               <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" />
                               <div className="h-px flex-1 bg-light-primary dark:bg-dark-primary" />
@@ -431,17 +494,61 @@ export const CalendarPage: React.FC = () => {
                             </div>
                           )}
 
-                          {slotTasks.length > 0 ? (
-                            slotTasks.map((t) => (
-                              <TaskRow
-                                key={t.id}
-                                task={t}
-                                clock24={prefs.clock24}
-                                onToggle={toggleTask}
-                                onEdit={openEditTask}
-                              />
-                            ))
-                          ) : (
+                          {slotRoutines.map((item) => {
+                            const catKey: RoutineCategory =
+                              item.category ||
+                              (item.course.toLowerCase().includes('lab')
+                                ? 'Sessional'
+                                : 'Theoretical');
+                            const catStyle = ROUTINE_CATEGORIES[catKey];
+                            const colorClasses = prefs.routineColors
+                              ? catStyle.block
+                              : 'bg-light-surface-container-low dark:bg-dark-surface-container-low border-light-outline-variant dark:border-dark-outline-variant';
+                            const endHour = item.hour + (item.span || 1);
+                            const isOngoing =
+                              selectedDayMeta.isToday && currentHour >= item.hour && currentHour < endHour;
+                            const subParts = [
+                              `${formatHour(item.hour, prefs.clock24)}–${formatHour(endHour, prefs.clock24)}`,
+                              item.note,
+                              item.faculty,
+                            ].filter(Boolean);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => openEditRoutine(item)}
+                                className={`w-full text-left px-gutter-sm py-gutter-xs rounded-xs border flex items-center justify-between gap-gutter-sm ${colorClasses} hover:opacity-90 transition-opacity`}
+                              >
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-body text-body-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+                                    {item.course}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
+                                    {subParts.join(' · ')}
+                                  </span>
+                                </div>
+                                <span className={`shrink-0 px-gutter-xs py-0.5 rounded-xs border font-mono text-[10px] uppercase ${
+                                  isOngoing
+                                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-light-outline dark:border-dark-outline'
+                                    : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface-variant dark:text-dark-on-surface-variant border-light-outline-variant dark:border-dark-outline-variant'
+                                }`}>
+                                  {isOngoing ? 'Now' : catStyle.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+
+                          {slotTasks.map((t) => (
+                            <TaskRow
+                              key={t.id}
+                              task={t}
+                              clock24={prefs.clock24}
+                              onToggle={toggleTask}
+                              onEdit={openEditTask}
+                            />
+                          ))}
+
+                          {!hasItems && (
                             <button
                               type="button"
                               onClick={() => openAddTask(h)}
@@ -477,6 +584,7 @@ export const CalendarPage: React.FC = () => {
       </button>
 
       {!taskModalOpen &&
+        !routineModalOpen &&
         createPortal(
           <button
             type="button"

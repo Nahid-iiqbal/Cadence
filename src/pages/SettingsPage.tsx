@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppHeader, IconNavButton } from '../components/AppHeader';
 import { ToggleSwitch } from '../components/ToggleSwitch';
+import { WidgetModelPreview } from '../components/WidgetModelPreview';
 import { useDocket } from '../context/DocketContext';
 import { CalendarMode, WeekStart } from '../types';
-import { countUniqueCourses, formatClockTime, formatShortDate, getTaskDurationLabel, getTaskIso } from '../utils/date';
+import { countUniqueCourses, formatClockTime, formatShortDate } from '../utils/date';
 
 const WEEK_STARTS: { id: WeekStart; label: string }[] = [
   { id: 'saturday', label: 'Sat' },
@@ -41,13 +42,10 @@ export const SettingsPage: React.FC = () => {
     toggleTask,
     now,
     todayIso,
+    todayIndex,
     timeSyncSource,
     syncTimeNow,
   } = useDocket();
-
-  const todayTasks = tasks
-    .filter((t) => getTaskIso(t) === todayIso)
-    .sort((a, b) => (a.hour ?? 99) - (b.hour ?? 99));
 
   const handlePinWidget = () => {
     const bridge = (window as unknown as {
@@ -596,102 +594,19 @@ export const SettingsPage: React.FC = () => {
                 </button>
               </div>
 
-              {/* Live Home-Screen Widget Preview Card (Matches Stitch Homescreen Widget) */}
-              <div className="rounded-lg border border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md flex flex-col gap-gutter-md">
-                <div className="flex items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
-                  <div className="flex items-center gap-gutter-sm min-w-0">
-                    <div className="w-8 h-8 rounded-md border border-light-outline dark:border-dark-outline overflow-hidden shrink-0">
-                      <img
-                        src="/cadence_logo.jpg"
-                        alt="Cadence icon"
-                        className="w-full h-full object-cover block dark:hidden"
-                      />
-                      <img
-                        src="/cadence_logo_dark.jpg"
-                        alt="Cadence icon"
-                        className="w-full h-full object-cover hidden dark:block"
-                      />
-                    </div>
-                    <span className="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                      {todayTasks.filter((t) => !t.done).length} upcoming
-                    </span>
-                  </div>
-                  <span className="shrink-0 inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border border-light-outline dark:border-dark-outline rounded-full font-body text-body-sm font-semibold">
-                    + Add task
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-gutter-xs">
-                  {todayTasks.slice(0, 3).map((t) => {
-                    const isExtra = t.tag === 'Extra Class';
-                    const isResched = t.tag === 'Rescheduled';
-                    const accentClass = isExtra
-                      ? 'border-l-[3px] border-l-light-primary dark:border-l-dark-primary'
-                      : isResched
-                        ? 'border-l-[3px] border-l-warning'
-                        : '';
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => toggleTask(t.id)}
-                        className={`w-full text-left flex items-center justify-between gap-gutter-sm px-gutter-sm py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant ${accentClass} rounded-sm`}
-                      >
-                        <div className="flex items-center gap-gutter-sm min-w-0">
-                          <span
-                            className={`w-4 h-4 shrink-0 rounded-full border flex items-center justify-center ${
-                              t.done
-                                ? 'bg-light-primary dark:bg-dark-primary border-light-outline dark:border-dark-outline text-light-on-primary dark:text-dark-on-primary'
-                                : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline dark:border-dark-outline'
-                            }`}
-                            aria-hidden="true"
-                          >
-                            {t.done && (
-                              <span className="material-symbols-outlined text-[10px]">check</span>
-                            )}
-                          </span>
-                          <div className="flex flex-col min-w-0">
-                            <span
-                              className={`font-body text-body-sm truncate ${
-                                t.done
-                                  ? 'line-through text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                                  : 'text-light-on-surface dark:text-dark-on-surface'
-                              }`}
-                            >
-                              {t.title}
-                            </span>
-                            <span className="font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                              {getTaskDurationLabel(t, prefs.clock24)}
-                            </span>
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 px-gutter-xs py-0.5 rounded-xs border font-mono text-[10px] uppercase ${
-                            isExtra
-                              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-light-outline dark:border-dark-outline'
-                              : isResched
-                                ? 'bg-warning/15 dark:bg-warning/25 text-light-on-surface dark:text-dark-on-surface border-warning'
-                                : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest text-light-on-surface-variant dark:text-dark-on-surface-variant border-light-outline-variant dark:border-dark-outline-variant'
-                          }`}
-                        >
-                          {isExtra ? 'Extra' : isResched ? 'Resched' : t.tag}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {todayTasks.length === 0 && (
-                    <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant py-gutter-xs text-center">
-                      No tasks scheduled for today.
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant">
-                  <span className="font-mono text-[10px] uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Today · {formatShortDate(todayIso)}
-                  </span>
-                </div>
-              </div>
+              <WidgetModelPreview
+                tasks={tasks}
+                routines={routines}
+                todayIso={todayIso}
+                todayIndex={todayIndex}
+                now={now}
+                clock24={prefs.clock24}
+                onToggleTask={toggleTask}
+                onAddTask={() => {
+                  window.location.hash = '/add';
+                }}
+                onOpenApp={() => navigate('calendar')}
+              />
             </div>
           </div>
         </section>

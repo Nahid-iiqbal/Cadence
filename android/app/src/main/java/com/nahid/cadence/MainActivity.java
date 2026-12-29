@@ -172,6 +172,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String consumePendingTaskToggles() {
+            SharedPreferences prefs = context.getSharedPreferences(
+                    CadenceWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE
+            );
+            String pending = prefs.getString(CadenceWidgetProvider.KEY_PENDING_TOGGLES, "{}");
+            prefs.edit().putString(CadenceWidgetProvider.KEY_PENDING_TOGGLES, "{}").apply();
+            return pending;
+        }
+
+        @JavascriptInterface
         public boolean pinWidget() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 AppWidgetManager manager = AppWidgetManager.getInstance(context);

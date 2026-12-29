@@ -9,4 +9,10 @@
     <string name="widget_empty_state">No upcoming tasks. Tap + Add task.</string>
     <string name="widget_today">Today</string>
     <string name="widget_open_app">OPEN APP →</string>
+    <string name="widget_slide_tasks">1/3 · TASKS</string>
+    <string name="widget_slide_routine">2/3 · ROUTINE</string>
+    <string name="widget_slide_compact">3/3 · COMPACT</string>
+    <string name="widget_swipe_label">SWIPE</string>
+    <string name="widget_empty_routine">No routine classes yet.</string>
+    <string name="widget_empty_today_routine">No classes today.</string>
 </resources>
